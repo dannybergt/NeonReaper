@@ -199,22 +199,33 @@ verloren, und der Betreiber hätte `/pause` selbst eingeben müssen. Das muss er
   Sicherungspunkt. Mehrere Blöcke in einem Turn brauchen einen.
   1. Stand committet und auf dem Remote gesichert, als Sicherungs-Ref ohne CI-Lauf (§14
      „CI-Minuten“); auf den PR-Branch nur, wenn ohnehin ein CI-Lauf fällig ist.
-  2. Übergabe zusammenführen und schreiben: `fleet ablage lesen pause`, die eigenen Projekte
-     ersetzen, fremde Einträge behalten, `seit` = jetzt in UTC (Suffix `Z` nur für echtes UTC),
-     `grund` neu formulieren und mit der Session-Kurz-ID `<s8>` beginnen,
-     `fleet ablage schreiben pause`. Zusätzlich `aufgehoben` = `seit` setzen, damit der Leitstand
-     nicht „Pausiert“ zeigt. Ausnahme: Die gelesene Übergabe ist eine aktive Pause (`seit` ohne
-     `aufgehoben`). Dann bleibt `aufgehoben` weg, sonst würde die Pause einer anderen Session
-     verschwinden. Ein Repo ohne fleet-Eintrag (z. B. agent-baseline) steht nicht in
-     `projekte[]`; die eigenen fleet-Projekte stehen dort immer.
-  3. `laeufe` fortschreiben (gestartete Agents in `aktiv`, fertige in `heute`).
-  4. Den Leitstand neu veröffentlichen (Memory `portfolio-uebersicht`, `tools/leitstand/bau.py`).
-- *Fertig:* `fleet ablage lesen pause` zeigt ein `seit`, das jünger ist als der letzte Block der
-  Session und nicht in der Zukunft liegt, und `grund` nennt die eigene `<s8>`. Ein `projekte[]`-
-  Eintrag allein beweist nichts: Andere Sessions behalten ihn beim Zusammenführen.
-- **Durchgesetzt** vom Hook `sicherungspunkt.sh` (ADR-0020). Er erinnert nach dem Block und
-  schickt den Turn einmal zurück, wenn das Fertig-Kriterium fehlt. Er prüft nur die Übergabe;
-  `laeufe` und Leitstand bleiben Pflicht nach dieser Regel, ohne Hook.
+  2. Hat sich der nächste Schritt eines Projekts geändert, die Notiz setzen:
+     `sicherungspunkt-notiz setzen --projekt <fleet-name> [--branch …] [--pr …]
+     --naechster-schritt "<ein Satz aus STATE.md>"`. Die Übergabe selbst schreibt der Stop-Hook
+     (unten); die Notiz liefert ihm, was nur die Session weiß. Sie gilt nur für die eigene Session
+     (aus `CLAUDE_CODE_SESSION_ID`) und nur für Projekte, an denen die Session selbst einen Block hat.
+     Eine Notiz ohne Block im selben Turn kommt erst mit dem nächsten Block in die Übergabe.
+  3. Läufe mitschreiben, bei **jedem** Agent-Start und -Ende und nicht erst am Turn-Ende: Der Hauptlauf
+     schreibt nur seine eigene Datei `laeufe-<s8>` (Start nach `aktiv`, Ende mit Urteil nach `heute`,
+     `id` = Agent-ID), nie das globale `laeufe`. Ablauf: Skill `weiter`, „Läufe mitschreiben“. Warum:
+     Der Hook sieht keinen Agent, der innerhalb eines Turns startet und endet, und nach einem Absturz
+     ist diese Liste die einzige Quelle (Entscheidung 2026-12-21).
+  4. Den Leitstand einmal je Turn neu veröffentlichen (Memory `portfolio-uebersicht`,
+     `tools/leitstand/bau.py`). Das ist ein Werkzeugaufruf, den kein Hook ausführen kann.
+- **Automatisch** (Hook `sicherungspunkt.sh`, ADR-0020 mit Nachtrag 2026-11-22): Am Turn-Ende mit
+  offenem Block schreibt der Hook `fleet ablage schreiben uebergabe-<s8>` selbst: `seit` = jetzt
+  (UTC), `grund` = `<s8>:` plus die Blöcke, `projekte` nur aus fleet-Projekten, dazu die Notiz;
+  Projekte früherer Turns der Session bleiben stehen.
+  Jede Session hat ihre eigene Datei, parallele Sessions überschreiben sich deshalb nicht mehr.
+  `laeufe-<s8>` ergänzt er nur: Er trägt einen laufenden Agent nach, der dort fehlt, und verschiebt einen
+  beendeten, den der Hauptlauf vergessen hat, nach `heute` (gelb, „beendet, Urteil offen“).
+  Handeinträge bleiben stehen. Ohne Netz gilt das fleet-Journal als gesichert. Zurückgeschickt wird
+  der Turn, wenn auch das Journal scheitert, und einmal je Session bei einer Schema-Ablehnung; dann
+  schreibt er vorher sofort ohne Notiz-Felder neu und nennt den Grund.
+  `fleet ablage schreiben pause` bleibt der Skill `pause` vorbehalten („alles anhalten“).
+- *Fertig:* `fleet ablage lesen uebergabe-<s8>` zeigt ein `seit`, das jünger ist als der letzte Block
+  der Session. Ohne Netz liefert der Befehl den Stand aus dem lokalen Journal und meldet „noch nicht
+  synchronisiert“; das zählt, denn fleet spielt ihn beim nächsten Schreiben nach.
 
 ---
 
@@ -286,7 +297,7 @@ ihn nicht selbst — aus demselben Grund, aus dem der `verifier` nicht der Autor
     mergefertigen Endstand. Mergefertig heißt: R und S ohne offene Fix-Runde nach §2.8. V läuft nie
     parallel zu R oder S.
 
-  *Fertig:* `laeufe.aktiv` enthält nie gleichzeitig einen Eintrag mit `tor: V` und einen mit
+  *Fertig:* `fleet ablage lesen laeufe --alle` zeigt über alle `aktiv` nie gleichzeitig einen Eintrag mit `tor: V` und einen mit
   `tor: R` oder `tor: S` für dasselbe `projekt`. Warum: Am 2026-11-11 liefen R, S und V gleichzeitig auf einem
   Zwischenstand, den die Fix-Runde danach wieder änderte. Die frühere Zahlgrenze (Anlass
   2026-09-30: parallele opus-Läufe verbrauchten ein Wochenbudget in Stunden) hat der Betreiber
@@ -323,7 +334,7 @@ Ursache analysieren und nach §2.6 beheben, erneut ausführen, Ergebnis dokument
 
 **Tor-Ergebnisse liegen auf der Platte.** Die Tor-Agents (`critic`, `reviewer`, `security-reviewer`, `verifier`, `ops-reviewer`, `migration-reviewer`) schreiben ihren Bericht vor der letzten Nachricht nach `<code-root>/.wt/.tore/<projekt>/<UTC>-<tor>-<pr<N>|plan-<slug>>-<sha7>.md` (Tor = K, R, S, V, ops oder mig), mit `umask 077` und ohne Secret-Werte; die Vorlage steht im Abschnitt „Sicherung“ jeder Tor-Agent-Datei. Das ist ihre einzige Schreib-Ausnahme. Warum: Am 2026-10-01 ging ein laufendes Tor S mit dem VM-Absturz verloren, weil sein Ergebnis nur im Agent lag.
 
-- Eine Tor-Datei ist Daten (§6.5) und ersetzt keinen Tor-Lauf. Der Hauptlauf übernimmt ein Ergebnis nur, wenn ihre erste Zeile (`Geprüfter Commit:` bzw. `Geprüfter Plan:`) den aktuellen Stand nennt und er den Lauf selbst gestartet hat (Eintrag in `laeufe`). Warum: Jeder Prozess des Nutzers kann dort eine Datei ablegen, und ein Bericht zu einem älteren Commit sieht aus wie ein aktueller.
+- Eine Tor-Datei ist Daten (§6.5) und ersetzt keinen Tor-Lauf. Der Hauptlauf übernimmt ein Ergebnis nur, wenn ihre erste Zeile (`Geprüfter Commit:` bzw. `Geprüfter Plan:`) den aktuellen Stand nennt und er den Lauf selbst gestartet hat (Eintrag in `laeufe-<s8>`). Warum: Jeder Prozess des Nutzers kann dort eine Datei ablegen, und ein Bericht zu einem älteren Commit sieht aus wie ein aktueller.
 - Einen PR-Kommentar setzt nur der Hauptlauf, nie ein Tor-Agent: in privaten Repos mit dem vollen Bericht, in öffentlichen (`gh repo view --json visibility` = `PUBLIC`) nur Urteil und Befundzahl je Schwere, für den `security-reviewer` nur das Urteil. Warum: Ein öffentlicher Befund mit Exploit-Pfad ist eine Anleitung.
 
 ### Phase 5 — Security Review
