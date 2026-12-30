@@ -222,7 +222,8 @@ verloren, und der Betreiber hätte `/pause` selbst eingeben müssen. Das muss er
   Handeinträge bleiben stehen. Ohne Netz gilt das fleet-Journal als gesichert. Zurückgeschickt wird
   der Turn, wenn auch das Journal scheitert, und einmal je Session bei einer Schema-Ablehnung; dann
   schreibt er vorher sofort ohne Notiz-Felder neu und nennt den Grund.
-  `fleet ablage schreiben pause` bleibt der Skill `pause` vorbehalten („alles anhalten“).
+  `fleet ablage schreiben pause` ist zwei Skills vorbehalten: `pause` setzt die Pause („alles anhalten“),
+  `weiter` hebt sie mit `aufgehoben` auf.
 - *Fertig:* `fleet ablage lesen uebergabe-<s8>` zeigt ein `seit`, das jünger ist als der letzte Block
   der Session. Ohne Netz liefert der Befehl den Stand aus dem lokalen Journal und meldet „noch nicht
   synchronisiert“; das zählt, denn fleet spielt ihn beim nächsten Schreiben nach.
@@ -276,9 +277,12 @@ ihn nicht selbst — aus demselben Grund, aus dem der `verifier` nicht der Autor
 
 - Inkrementell und klein; keine unbeteiligten Dateien; toter Code wird entfernt, wenn sicher; API- und Datenmodelländerungen rückwärtskompatibel, wo möglich (§9).
 - Unabhängige Slices mit eigener `pfade`-Liste dürfen parallel an `executor`-Subagents gehen,
-  jeder in einem eigenen Worktree (`isolation: worktree`). Der Hauptlauf holt den Diff
-  (`git -C <worktree> diff` plus neue Dateien), spielt ihn per `git apply` ein und entfernt
-  Worktree und Branch. Die Tore laufen danach einmal auf dem ganzen PR (§2.8), nicht je Slice.
+  jeder in einem eigenen Worktree, den der Hauptlauf vorher nach §3 anlegt und mit `wt-lock` sperrt;
+  der Agent bekommt den absoluten Pfad im Auftrag. `isolation: worktree` wird für Bau-Agents nicht
+  benutzt. Warum: Ein Worktree der Harness trägt keine Besitzmarke nach §3 (ADR-0035). Weil der Agent
+  im Startverzeichnis der Session startet, vergleicht der Hauptlauf dieses und den Checkout vorher und
+  nachher mit `<baseline>/bin/checkout-stand` (Skill `plan`, Abschnitt 5). Der Hauptlauf holt den Diff (`git -C <worktree> diff` plus neue Dateien),
+  spielt ihn per `git apply` ein und entfernt Worktree und Branch. Die Tore laufen danach einmal auf dem ganzen PR (§2.8), nicht je Slice.
 - **Laufende Arbeit sichern:** Ein Bau-Agent (Subagent, dem der Hauptlauf einen eigenen Branch
   und Worktree zugewiesen hat) committet nach jedem grünen Teilschritt **lokal** mit
   `git -c core.fsync=committed,reference -c core.fsyncMethod=batch commit …`. Auf den Remote
